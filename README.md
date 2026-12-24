@@ -16,3 +16,16 @@ g++ -Wall -Wextra -std=c++17 src/main.cpp src/pager.cpp src/bplus_tree.cpp -o bp
 
 ## Tech Stack
 - C++17, GCC / MinGW, Binary File I/O
+
+## Verified Benchmarks (100,000 Records, 1,000 Lookups)
+Reproduce with:
+```bash
+g++ -O2 -std=c++17 -I src benchmarks/bench_100k.cpp src/bplus_tree.cpp src/pager.cpp -o bench_100k
+./bench_100k
+```
+
+| Configuration | 1,000 Lookups | Disk Reads | Result |
+| :--- | :---: | :---: | :--- |
+| **B+ Tree (1,024-page LRU buffer)** | **21.81 ms** | **3,144** | **29.55x faster** than linear scan (4,857 cache hits) |
+| **B+ Tree (4-page minimal buffer)** | 27.63 ms | 7,001 | **55.09% fewer disk reads** with buffer pool enabled |
+| **Unindexed Linear Scan (100k flat file)** | 644.63 ms | ? | Baseline |
