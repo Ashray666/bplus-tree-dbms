@@ -1,0 +1,52 @@
+name: tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: g++ --version
+      - name: Build, with every warning as an error
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror src/*.cpp -o bplus_dbms
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/tests.cpp src/bplus_tree.cpp src/pager.cpp src/log.cpp src/page.cpp src/disk.cpp -o engine_tests
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror benchmarks/bench.cpp src/bplus_tree.cpp src/pager.cpp src/log.cpp src/page.cpp src/disk.cpp -o bench
+      - run: ./engine_tests
+      - run: ./engine_tests power 5000
+      - name: Kill the real program while it's saving
+        run: python tests/kill.py "./bplus_dbms${{ runner.os == 'Windows' && '.exe' || '' }}" 40
+      - run: ./bench 200000
+      - name: Again, with memory checks
+        if: runner.os == 'Linux'
+        run: |
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover tests/tests.cpp src/bplus_tree.cpp src/pager.cpp src/log.cpp src/page.cpp src/disk.cpp -o checked
+          ./checked
+
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: The page has the engine that's in src/
+        run: |
+          curl -sL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz | tar xz -C /tmp
+          WASI_SDK=/tmp/wasi-sdk-35.0-x86_64-linux ./scripts/build_web.sh
+          git diff --exit-code --stat site/engine.wasm
+      - run: node --test tests/site.test.mjs

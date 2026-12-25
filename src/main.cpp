@@ -1,173 +1,128 @@
 #include "bplus_tree.h"
+
 #include <algorithm>
-#include <cstdio>
 #include <iostream>
 #include <sstream>
-#include <string>
 
-static int run_self_test() {
-    const std::string test_file = "test_verify.db";
-    std::remove(test_file.c_str());
+#ifdef _WIN32
+#include <io.h>
+#define isatty _isatty
+#else
+#include <unistd.h>
+#endif
 
-    std::cout << "Running persistence & B+ Tree split verification...\n";
+static const char HELP[] = "  INSERT <key> <value>   Add a record, or replace its value\n"
+                           "  SELECT <key>           Find one record\n"
+                           "  RANGE <low> <high>     Every record between two keys, in order\n"
+                           "  DELETE <key>           Remove a record\n"
+                           "  BEGIN                  Start a transaction\n"
+                           "  COMMIT                 Keep everything since BEGIN\n"
+                           "  ROLLBACK               Undo everything since BEGIN\n"
+                           "  STATS                  Size of the tree, and use of the memory and the disk\n"
+                           "  CHECK                  Read everything, and check that it fits together\n"
+                           "  FLUSH                  Move everything from the log into the database file\n"
+                           "  EXIT\n"
+                           "A key is a whole number. A value is text of up to 1000 bytes.\n";
 
-    // Phase 1: Insert 60 out-of-order keys (triggers leaf + internal splits & LRU evictions)
-    {
-        BPlusTree db(test_file, 8);
-        for (int i = 1; i <= 60; i++) {
-            int key = (i * 37) % 60 + 1;
-            db.insert(key, "record_" + std::to_string(key));
-        }
-        db.insert(25, "updated_record_25");
-        db.remove(40);
-        db.flush();
-
-        auto s = db.buffer_stats();
-        std::cout << "  Phase 1 (Write): entries=" << db.entry_count()
-                  << ", pages=" << db.page_count()
-                  << ", root_page=" << db.root_page_id()
-                  << ", hits=" << s.cache_hits
-                  << ", evictions=" << s.evictions << "\n";
-    }
-
-    // Phase 2: Reopen from disk and validate every record + range scan
-    {
-        BPlusTree db(test_file, 8);
-        if (db.entry_count() != 59) {
-            std::cerr << "[FAIL] Expected 59 entries after reload, got " << db.entry_count() << "\n";
-            return 1;
-        }
-
-        std::string val;
-        for (int k = 1; k <= 60; k++) {
-            bool found = db.search(k, val);
-            if (k == 40) {
-                if (found) {
-                    std::cerr << "[FAIL] Deleted key 40 still present.\n";
-                    return 1;
-                }
-            } else {
-                std::string expected = (k == 25) ? "updated_record_25" : ("record_" + std::to_string(k));
-                if (!found || val != expected) {
-                    std::cerr << "[FAIL] Mismatch at key " << k << "\n";
-                    return 1;
-                }
-            }
-        }
-
-        auto range = db.range_scan(10, 20);
-        if (range.size() != 11 || range.front().first != 10 || range.back().first != 20) {
-            std::cerr << "[FAIL] Range scan [10..20] returned wrong count: " << range.size() << "\n";
-            return 1;
-        }
-
-        auto s = db.buffer_stats();
-        std::cout << "  Phase 2 (Reload): verified 59 keys + range scan [10..20] "
-                  << "(disk_reads=" << s.disk_reads << ", cache_hits=" << s.cache_hits << ")\n";
-    }
-
-    std::remove(test_file.c_str());
-    std::cout << "[OK] All B+ Tree & disk persistence tests passed.\n";
-    return 0;
+/** Reads exactly these keys and nothing after them. */
+template <typename... Keys> static void read_keys(std::istringstream &in, const std::string &usage, Keys &...keys) {
+    std::string more;
+    if (!(in >> ... >> keys) || in >> more) throw DatabaseError("Usage: " + usage);
 }
 
-static void print_help() {
-    std::cout << "Commands:\n"
-              << "  INSERT <int_key> <value>   Insert or update a record\n"
-              << "  SELECT <int_key>           Point lookup by key\n"
-              << "  RANGE <low> <high>         Ordered range scan across leaf pages\n"
-              << "  DELETE <int_key>           Delete a record by key\n"
-              << "  STATS                      Show tree metadata and LRU buffer stats\n"
-              << "  FLUSH                      Flush dirty pages to disk\n"
-              << "  EXIT                       Flush and quit\n";
+static void show_stats(BPlusTree &db) {
+    const PagerStats &s = db.buffer_stats();
+    std::cout << db.entry_count() << " records, " << db.height() << (db.height() == 1 ? " level, " : " levels, ") << db.page_count() << " pages of 4096 bytes, "
+              << db.unused_pages() << " of them unused\n"
+              << "Since it was opened: " << s.cache_hits << " pages found in memory, " << s.disk_reads << " read from the disk, " << s.disk_writes << " written\n";
+}
+
+/** Runs one command. Says false when it's time to stop. */
+static bool run(BPlusTree &db, const std::string &line) {
+    std::istringstream in(line);
+    std::string command;
+    if (!(in >> command)) return true;
+    std::transform(command.begin(), command.end(), command.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+
+    int64_t key = 0, high = 0;
+    if (command == "INSERT") {
+        std::string value;
+        if (!(in >> key) || (in.peek() != EOF && !std::isspace(in.peek()))) throw DatabaseError("Usage: INSERT <key> <value>");
+        std::getline(in >> std::ws, value);
+        std::cout << (db.insert(key, value) ? "Inserted " : "Updated ") << key << "\n";
+    } else if (command == "SELECT") {
+        read_keys(in, "SELECT <key>", key);
+        std::string value;
+        if (db.search(key, value)) std::cout << value << "\n";
+        else std::cout << "There's no record " << key << "\n";
+    } else if (command == "RANGE") {
+        read_keys(in, "RANGE <low> <high>", key, high);
+        uint64_t count = 0;
+        db.scan(key, high, [&](int64_t k, std::string_view value) {
+            std::cout << k << "  " << value << "\n";
+            count++;
+            return true;
+        });
+        std::cout << count << (count == 1 ? " record\n" : " records\n");
+    } else if (command == "DELETE") {
+        read_keys(in, "DELETE <key>", key);
+        if (db.remove(key)) std::cout << "Deleted " << key << "\n";
+        else std::cout << "There's no record " << key << "\n";
+    } else if (command == "BEGIN") {
+        db.begin();
+        std::cout << "Started\n";
+    } else if (command == "COMMIT") {
+        db.commit();
+        std::cout << "Saved\n";
+    } else if (command == "ROLLBACK") {
+        db.rollback();
+        std::cout << "Undone\n";
+    } else if (command == "STATS") {
+        show_stats(db);
+    } else if (command == "CHECK") {
+        db.check();
+        std::cout << "Everything fits together\n";
+    } else if (command == "FLUSH") {
+        db.flush();
+        std::cout << "Moved into the database file\n";
+    } else if (command == "HELP") {
+        std::cout << HELP;
+    } else if (command == "EXIT" || command == "QUIT") {
+        return false;
+    } else {
+        throw DatabaseError("There's no command " + command + ". HELP lists them all");
+    }
+    return true;
 }
 
 int main(int argc, char **argv) {
-    if (argc >= 2 && std::string(argv[1]) == "--test") {
-        return run_self_test();
+    if (argc != 2 || argv[1][0] == '-') {
+        std::cerr << "Usage: bplus_dbms <file>\n\nThen type commands, or send them in from a file:\n" << HELP;
+        return argc == 2 && std::string(argv[1]) == "--help" ? 0 : 2;
     }
-
-    std::string db_path = (argc >= 2) ? argv[1] : "storage.db";
-    BPlusTree db(db_path);
-
-    std::cout << "B+ Tree DBMS opened '" << db_path << "' (" << db.entry_count()
-              << " records, " << db.page_count() << " pages).\n";
-    print_help();
-
-    std::string line;
-    while (true) {
-        std::cout << "db> ";
-        if (!std::getline(std::cin, line)) break;
-
-        std::istringstream iss(line);
-        std::string cmd;
-        if (!(iss >> cmd)) continue;
-
-        std::transform(cmd.begin(), cmd.end(), cmd.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-
-        if (cmd == "EXIT" || cmd == "QUIT") {
-            db.flush();
-            break;
-        } else if (cmd == "HELP") {
-            print_help();
-        } else if (cmd == "INSERT") {
-            int64_t key = 0;
-            if (!(iss >> key)) {
-                std::cout << "Usage: INSERT <int_key> <value>\n";
-                continue;
+    const bool by_hand = isatty(0);
+    bool all_well = true;
+    try {
+        BPlusTree db(argv[1]);
+        if (by_hand) std::cout << argv[1] << " has " << db.entry_count() << (db.entry_count() == 1 ? " record" : " records") << ". Type HELP for the commands.\n";
+        std::string line;
+        while ((!by_hand || std::cout << "db> " << std::flush) && std::getline(std::cin, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            try {
+                if (!run(db, line)) break;
+            } catch (const DatabaseError &e) {
+                std::cout << std::flush;
+                std::cerr << e.what() << "\n";
+                all_well = false;
             }
-            std::string val;
-            std::getline(iss >> std::ws, val);
-            bool is_new = db.insert(key, val);
-            std::cout << (is_new ? "Inserted" : "Updated") << " key " << key << ".\n";
-        } else if (cmd == "SELECT") {
-            int64_t key = 0;
-            if (!(iss >> key)) {
-                std::cout << "Usage: SELECT <int_key>\n";
-                continue;
-            }
-            std::string val;
-            if (db.search(key, val)) {
-                std::cout << key << " => " << val << "\n";
-            } else {
-                std::cout << "(not found)\n";
-            }
-        } else if (cmd == "RANGE") {
-            int64_t low = 0, high = 0;
-            if (!(iss >> low >> high)) {
-                std::cout << "Usage: RANGE <low> <high>\n";
-                continue;
-            }
-            auto rows = db.range_scan(low, high);
-            for (const auto &row : rows) {
-                std::cout << "  " << row.first << " => " << row.second << "\n";
-            }
-            std::cout << "(" << rows.size() << " rows)\n";
-        } else if (cmd == "DELETE") {
-            int64_t key = 0;
-            if (!(iss >> key)) {
-                std::cout << "Usage: DELETE <int_key>\n";
-                continue;
-            }
-            std::cout << (db.remove(key) ? "Deleted.\n" : "Key not found.\n");
-        } else if (cmd == "STATS") {
-            auto s = db.buffer_stats();
-            std::cout << "Entries: " << db.entry_count()
-                      << " | Pages: " << db.page_count()
-                      << " | Root Page: " << db.root_page_id() << "\n"
-                      << "Buffer Pool -> Hits: " << s.cache_hits
-                      << " | Misses: " << s.cache_misses
-                      << " | Evictions: " << s.evictions
-                      << " | Disk Reads: " << s.disk_reads
-                      << " | Disk Writes: " << s.disk_writes << "\n";
-        } else if (cmd == "FLUSH") {
-            db.flush();
-            std::cout << "Flushed dirty pages to disk.\n";
-        } else {
-            std::cout << "Unknown command. Type HELP for usage.\n";
         }
+        if (db.in_transaction()) {
+            std::cerr << "The transaction was never committed, so it was undone\n";
+            all_well = false;
+        }
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << "\n";
+        return 1;
     }
-
-    return 0;
+    return all_well ? 0 : 1;
 }

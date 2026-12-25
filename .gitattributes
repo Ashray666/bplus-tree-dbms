@@ -1,0 +1,5 @@
+*.wasm binary
+*.webp binary
+*.woff2 binary
+*.sh text eol=lf
+site/characters.txt text eol=lf

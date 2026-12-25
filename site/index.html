@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B+ tree database</title>
+<meta name="description" content="A database engine written from scratch in C++. Look up any character, then pull the plug on it while it's saving.">
+<meta property="og:title" content="B+ tree database">
+<meta property="og:description" content="Any character is three page reads away. A database engine written from scratch in C++, running in the page.">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#d3d7da">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23aab1b7'/%3E%3Cpath d='M16 16 6 27A15 15 0 0 0 26 27Z' fill='%231d3f8f'/%3E%3Ccircle cx='16' cy='16' r='15' fill='none' stroke='%2323292e' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%2323292e'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="engine.wasm" as="fetch" crossorigin><link rel="preload" href="characters.txt" as="fetch" crossorigin>
+<link rel="modulepreload" href="world.js"><link rel="modulepreload" href="vendor/three.module.min.js"><link rel="modulepreload" href="vendor/three.core.min.js">
+<style>
+/* One typeface, drawn wide for the headlines, the way that instruments and machine plates are lettered */
+@font-face{font-family:Archivo;src:url(fonts/archivo.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%;font-display:swap}
+@font-face{font-family:"Martian Mono";src:url(fonts/martian-mono.woff2) format("woff2");font-weight:100 800;font-display:swap}
+:root{--ink:#11161a;--soft:#11161ad6;--line:#11161a4d;--edge:clamp(20px,3.6vw,64px)}
+*{box-sizing:border-box;min-width:0;margin:0;padding:0}
+html{background:#d3d7da}
+body{color:var(--ink);font:420 clamp(17px,1.18vw,28px)/1.46 Archivo,system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased;transition:color .35s}
+body.dark{--ink:#f2f5f7;--soft:#f2f5f7d9;--line:#f2f5f766}
+canvas{position:fixed;inset:0;width:100%;height:100%;height:100lvh;z-index:-1}
+ul,ol{list-style:none}a{color:inherit}button,input{font:inherit;color:inherit;background:none;border:0;border-radius:0}button{cursor:pointer}
+:focus-visible{outline:2px solid currentColor;outline-offset:4px}
+h1,h2{font-weight:600;font-stretch:118%;letter-spacing:-.035em;line-height:1.02;text-wrap:balance}
+h1{font-size:min(5.5vw,10vh,132px)}h2{font-size:min(4.6vw,9vh,108px)}
+p{text-wrap:pretty}.text{color:var(--soft);max-width:29em}
+.act{min-height:44px;display:inline-flex;align-items:center;font-weight:600;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.28em}.act:hover{text-decoration-thickness:3px}
+.bar{position:absolute;inset:0 0 auto;z-index:3;display:flex;justify-content:space-between;padding:14px var(--edge);font-weight:600}.bar a{min-height:44px;display:flex;align-items:center;text-decoration:none}.bar a:hover{text-decoration:underline;text-underline-offset:.28em}
+.long{position:relative}.stage{position:sticky;top:0;height:100vh;height:100svh;padding:clamp(24px,7vh,76px) var(--edge)}
+.stack{display:grid;gap:clamp(12px,2.2vh,24px);justify-items:start;align-content:start}
+.two,#open,#memory .stage,#plug .stage{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:0 5vw;align-content:start}
+
+/* Opening */
+#open{height:100vh;height:100svh;padding:clamp(66px,10.4vh,104px) var(--edge) 0}
+#open h1{margin-left:-.05em}#open .text{margin-top:clamp(12px,2.2vh,24px)}
+#ask label{font-weight:600}#ask .row{display:flex;align-items:center;gap:18px;border-bottom:2px solid var(--ink)}
+#glyph{width:1.7em;height:1.36em;font-size:min(6.4vw,12vh,150px);line-height:1.3;font-weight:500;text-align:left;caret-color:var(--ink)}#glyph:focus{outline:0}.blink{position:absolute;left:.86em;font-size:min(6.4vw,12vh,150px);width:2px;height:.86em;background:var(--ink);animation:blink 1.1s steps(1) infinite;pointer-events:none}#ask .row{position:relative}#ask .row:focus-within .blink{display:none}@keyframes blink{50%{opacity:0}}#ask .row:focus-within{box-shadow:0 2px 0 var(--ink)}
+.picks{display:flex;margin-left:auto;gap:2px}.picks button{width:46px;height:46px;font-size:25px;line-height:1;display:grid;place-items:center}.picks button:hover{background:#11161a;color:#fff}
+#name{margin-top:10px;font-weight:600;overflow-wrap:anywhere;min-height:1.4em}#cost{color:var(--soft);min-height:2.9em}
+
+/* Chapters */
+#way{height:330vh}#steps{display:grid;width:100%}#steps li{grid-area:1/1;opacity:0;transition:opacity .25s;max-width:29em}#steps li.now{opacity:1}#steps b{display:block;font-weight:600;font-stretch:112%;font-size:1.36em;letter-spacing:-.02em;margin-bottom:.2em}
+#split{height:280vh}#fills{display:grid;gap:8px;width:min(100%,27em);min-height:4em;align-content:start}#fills li{display:grid;grid-template-columns:8em 1fr;align-items:center;gap:14px}#fills i{display:block;height:12px;background:linear-gradient(var(--ink),var(--ink)) no-repeat 0/var(--f) 100%,#11161a26}
+#memory{height:230vh}#memory .stage{align-content:space-between}#memory h2{width:7.6em}#memory .foot{grid-row:2;align-self:end;max-width:16em}#memory .right{grid-column:2;justify-self:end;width:min(100%,15.5em)}
+.scale{width:min(100%,21em);height:12px;margin:14px 0 6px;background:linear-gradient(90deg,#0a3c74,#1d1c78 24%,#5c1c55 46%,#8f4a2e 66%,#cda672 84%,#c9ced2)}.ends{display:flex;justify-content:space-between;width:min(100%,21em);font-weight:600}
+#plug{height:230vh}#note{display:flex;gap:18px;border-bottom:2px solid var(--ink);width:100%;margin-top:4px}#note input{flex:1;height:54px;font-size:1.15em}#note input:focus{outline:0}#note:focus-within{box-shadow:0 2px 0 var(--ink)}#note input::placeholder{color:var(--soft);opacity:.75}
+#pull{display:inline-flex;align-items:center;gap:14px;min-height:60px;padding:0 26px 0 20px;background:#11161a;color:#fff;font-weight:600;font-size:1.12em}#pull:hover{background:#000}#pull i{width:26px;height:26px;border:3px solid;border-top-color:transparent;border-radius:50%;position:relative}#pull i::before{content:"";position:absolute;left:50%;top:-7px;width:3px;height:14px;background:currentColor;translate:-50%}
+#story{min-height:7.4em}#story b{display:block;font-weight:600;font-stretch:112%;font-size:1.36em;letter-spacing:-.02em;line-height:1.2;margin-bottom:.35em;overflow-wrap:anywhere}#pull:disabled{background:none;box-shadow:inset 0 0 0 2px currentColor;color:var(--ink);cursor:default}
+#proof,#get{min-height:100vh;min-height:100svh;padding:12vh var(--edge)}#proof{display:grid;align-content:center;gap:clamp(24px,4.6vh,48px)}
+.facts{width:min(39vw,900px)}.facts li{border-top:1px solid var(--line);padding:.72em 0 .8em}.facts li:last-child{border-bottom:1px solid var(--line)}.facts b{display:block;font-weight:600;font-stretch:112%;font-size:1.36em;letter-spacing:-.02em;line-height:1.2}
+#proof h2,#get h2{width:min(41vw,980px)}h3{font-weight:600;font-stretch:112%;font-size:1.36em;letter-spacing:-.02em;margin-bottom:.3em}
+#get{display:grid;align-content:center;justify-items:start;gap:clamp(18px,3.2vh,34px)}#cmds{font:400 clamp(9.5px,.93vw,22px)/1.9 "Martian Mono",ui-monospace,Consolas,monospace;letter-spacing:-.03em;overflow-x:auto;width:min(100%,46vw)}.row2{display:flex;flex-wrap:wrap;gap:4px 32px}
+footer{padding:14px var(--edge) 24px;color:var(--soft)}
+
+@media(max-aspect-ratio:9/10){
+ h1{font-size:min(10.6vw,92px)}h2{font-size:min(10vw,86px)}.stage{padding-top:26px}
+ #open{padding-top:66px;gap:16px}#open .text{margin-top:10px;font-size:16px}#glyph,.blink{font-size:52px}#cost{min-height:0;font-size:15px}.picks button{width:44px;height:44px}
+ .facts,#proof h2,#get h2,#cmds{width:100%}.two,#open{grid-template-columns:1fr}.two{gap:12px}#steps li,#split .text{font-size:16px;line-height:1.38}
+ #memory .stage,#plug .stage{grid-template-columns:1fr;gap:14px;align-content:start}#memory h2{width:auto}#memory .right{grid-column:1;justify-self:start}#memory .foot{grid-row:auto;align-self:start}#story{min-height:0;font-size:16px}
+ #proof,#get{padding:64svh 0 0;display:block;min-height:0}#proof>*,#get>*{width:100%;padding:0 var(--edge) 22px;background:#c6cbcf}#proof>:first-child,#get>:first-child{padding-top:58px;background:linear-gradient(#c6cbcf00 14px,#c6cbcf 44px)}#proof>:last-child{padding-bottom:90px;background:linear-gradient(#c6cbcf calc(100% - 70px),#c6cbcf00)}#cmds{font-size:min(2.42vw,16px)}footer{background:#c6cbcf}
+}
+/* Without 3D the page is only its words */
+.flat canvas{display:none}.flat .long{height:auto}.flat .stage,.flat #open{position:static;height:auto;padding-block:8vh}.flat #memory .stage{gap:24px}.flat #steps li{grid-area:auto;margin-bottom:14px}
+</style>
+</head>
+<body>
+<canvas id="disk" aria-hidden="true"></canvas>
+<header class="bar"><a href="#open">B+ tree database</a><a href="https://github.com/Ashray666/bplus-tree-dbms">GitHub</a></header>
+<main>
+<section id="open">
+  <div><h1>Any character is three page reads away</h1>
+  <p class="text">A database engine written from scratch in C++. It’s running in this page, and <span id="total">47,593</span> characters are its records.</p></div>
+  <form id="ask" autocomplete="off">
+    <label for="glyph">Type a character</label>
+    <div class="row"><input id="glyph" value="₹" spellcheck="false" autocapitalize="off" autocorrect="off" aria-describedby="name cost"><i class="blink" aria-hidden="true"></i><div class="picks"><button type="button" lang="hi">क</button><button type="button">Ω</button><button type="button">♞</button><button type="button">∞</button></div></div>
+    <p id="name" role="status">&nbsp;</p><p id="cost"></p>
+  </form>
+</section>
+
+<section class="long" id="way"><div class="stage two">
+  <h2>The root knows the way</h2>
+  <ol id="steps"><li></li><li></li><li></li></ol>
+</div></section>
+
+<section class="long" id="split"><div class="stage two">
+  <h2>A full page splits in two</h2>
+  <div class="stack"><p class="text">A page is 4,096 bytes. When one more record doesn’t fit, half of them move to a new page, and the branch above gets one more key. Everything else stays where it is.</p>
+  <ul id="fills" aria-hidden="true"></ul>
+</div></div></section>
+
+<section class="long" id="memory"><div class="stage">
+  <h2>Hot pages stay in memory</h2>
+  <div class="foot"><p class="text">Memory has room for 64 pages. The one that hasn’t been used for the longest time makes way for the next.</p></div>
+  <div class="foot right"><p id="hits"></p><div class="scale" aria-hidden="true"></div><div class="ends"><span>Just used</span><span>On the disk</span></div></div>
+</div></section>
+
+<section class="long" id="plug"><div class="stage">
+  <div class="stack"><h2>Pull the plug while it’s saving</h2>
+  <p class="text">Every change is written to a log first, the ring around the rim. A half-written change has no ending, so it never happened.</p></div>
+  <div class="stack">
+    <form id="note"><input id="words" maxlength="80" placeholder="Write something for it to keep" aria-label="Something to keep" autocomplete="off"><button class="act">Save</button></form>
+    <button id="pull" type="button"><i aria-hidden="true"></i><span>Pull the plug</span></button>
+    <div id="story" role="status"></div>
+  </div>
+</div></section>
+
+<section id="proof">
+  <h2>What it has survived</h2>
+  <ul class="facts">
+    <li><b>20,000 power cuts</b>A simulated disk lost, kept or tore whatever wasn’t safe yet. Every change that had been confirmed was still there.</li>
+    <li><b>A million records</b>With 1 MB of memory it finds 332,000 a second, and reads about one page from the disk for each. SQLite finds 544,000.</li>
+    <li><b>Any wrong bit</b>Every page has a checksum. In 500 tests with one bit turned over, it noticed every time.</li>
+  </ul>
+  <div class="facts"><h3>What it doesn’t do</h3><p class="text">There’s no SQL. Keys are whole numbers, values are up to 1,000 bytes, and one program can have it open at a time.</p></div>
+</section>
+
+<section id="get">
+  <h2>Run it yourself</h2>
+  <p class="text">You need a C++17 compiler, on Linux or Windows. There are no libraries to install.</p>
+  <pre id="cmds">git clone https://github.com/Ashray666/bplus-tree-dbms
+cd bplus-tree-dbms
+g++ -std=c++17 -O2 src/*.cpp -o bplus_dbms
+./bplus_dbms my.db</pre>
+  <div class="row2"><button class="act" type="button" id="copy">Copy commands</button><a class="act" href="https://github.com/Ashray666/bplus-tree-dbms">Read the code on GitHub</a></div>
+</section>
+</main>
+<footer>Built by Ashray Kiran. Character names from Unicode 18.</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -3,5 +3,9 @@
 *.o
 *.obj
 *.db
-*.idx
+*.db-log
+/bplus_dbms
+/engine_tests
+/bench
+/checked
 .vscode/
