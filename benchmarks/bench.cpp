@@ -7,6 +7,7 @@
 // With -DWITH_SQLITE and -lsqlite3 it does the same work in SQLite, on the same disk, with the same amount of memory.
 #include "../src/bplus_tree.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>

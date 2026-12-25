@@ -6,6 +6,7 @@
 //   ./tests random 200    more random work
 #include "../src/bplus_tree.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
