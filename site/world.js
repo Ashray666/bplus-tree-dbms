@@ -192,7 +192,9 @@ export async function createWorld(canvas) {
     low(-0.6, 1.9, 7.6, 0.05, 42, 0.6), { eye: [-2.4, 5.6, 9], look: [0, 0, 1.5], lens: 42 }, { eye: [0, 8.4, 7.9], look: [0, 0, 1.5], lens: 42 },
   ] };
   let W = 1, H = 1, fallen = -1, fall = 0, fallFor = 0; const pointer = { x: 0, y: 0, tx: 0, ty: 0 }, eye = new V(), look = new V();
-  function resize(w, h, quality = 1) { W = w; H = h; gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * quality); gl.setSize(w, h, false); camera.aspect = w / h; }
+  let below = null, beside = null, moved = 0, size = ""; const ring = new V(); /** Where the words end in each chapter, in pixels, and how far to the side the disk goes */
+  const makeRoom = (down, aside) => { below = down; beside = aside; };
+  function resize(w, h, quality = 1) { if (size === (size = `${w} ${h} ${quality} ${window.devicePixelRatio}`)) return; W = w; H = h; gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * quality); gl.setSize(w, h, false); camera.aspect = w / h; }
 
   function update(dt, story, along = 0) {
     shared.time.value += dt; power += (powerTo - power) * (1 - Math.exp(-dt * (powerTo < power ? 9 : 2.6))); shared.power.value = power;
@@ -200,7 +202,12 @@ export async function createWorld(canvas) {
     pointer.x = mix(pointer.x, pointer.tx, 0.05); pointer.y = mix(pointer.y, pointer.ty, 0.05);
     eye.set(...A.eye.map((v, i) => mix(v, B.eye[i], f))); look.set(...A.look.map((v, i) => mix(v, B.look[i], f)));
     if (near > 0) { const z = mix(-0.25, 1.35, ease(along)) * near; eye.z += z; look.z += z; } // follows the arm outwards
-    camera.fov = mix(A.lens, B.lens, f) * (W / H < 0.9 ? 1 : clamp(1.5 / camera.aspect, 1, k + f > 2.5 && k + f < 3.5 ? 1.7 : 1.3)); camera.updateProjectionMatrix(); shared.pixel.value = (2 * Math.tan((camera.fov * Math.PI) / 360)) / (H * gl.getPixelRatio()); camera.position.set(eye.x + pointer.x * 0.12, eye.y + pointer.y * 0.06, eye.z); camera.lookAt(look);
+    camera.fov = mix(A.lens, B.lens, f) * (W / H < 0.9 ? 1 : clamp(1.5 / camera.aspect, 1, k + f > 2.5 && k + f < 3.5 ? 1.7 : 1.3)); camera.clearViewOffset(); camera.updateProjectionMatrix(); shared.pixel.value = (2 * Math.tan((camera.fov * Math.PI) / 360)) / (H * gl.getPixelRatio()); camera.position.set(eye.x + pointer.x * 0.12, eye.y + pointer.y * 0.06, eye.z); camera.lookAt(look);
+    let need = 0; if (below) { // the top of the rim, as it would be drawn, has to come after the last line
+      let top = 1; camera.updateMatrixWorld(); for (let i = 0; i < 48; i++) { ring.set(Math.cos(i / 48 * TAU) * EDGE, 0, Math.sin(i / 48 * TAU) * EDGE).applyMatrix4(camera.matrixWorldInverse); if (ring.z < -0.1) top = Math.min(top, (1 - ring.applyMatrix4(camera.projectionMatrix).y) / 2); }
+      need = Math.max(0, mix(below[k], below[k + 1], f) / H - top);
+    }
+    moved = below ? moved + (need - moved) * (1 - Math.exp(-dt * 9)) : 0; if (moved > 0.0005 || beside) camera.setViewOffset(W, H, beside ? -mix(beside[k], beside[k + 1], f) * W : 0, -moved * H, W, H);
 
     if (trip) { trip.t += dt / trip.slow; const n = trip.pages.length, now = TIMES.findLastIndex((t) => trip.t >= t); if (trip.pages[n - 1]) turnTo = trip.t > TIMES[1] * 0.6 ? facing(trip.pages[n - 1]) : turnTo; at = Math.min(now, n - 1, 2); trip.pages.forEach((p, i) => { p.toGlow = i <= at ? (i === at ? 0.6 : 0.12) : 0; }); if (trip.t > 2.4) { for (const p of trip.pages) p.toGlow = 0.05; } }
     turnTo += drift * dt * power;
@@ -224,6 +231,6 @@ export async function createWorld(canvas) {
   // The log mark that faces the visitor most
   const nearest = () => { const a = ((FRONT - turn + 0.2) % TAU + TAU) % TAU; return Math.floor((a / TAU) * LOG_MARKS); };
   write("");
-  return { resize, update, setTree, setHot, visit, stand, roam, write, dim: () => { trip = null; for (const p of seen.values()) p.toGlow = 0; }, render: () => gl.render(scene, camera), /** Without power, the entry that wasn't finished comes loose, and everything in memory goes cold. */
+  return { resize, makeRoom, update, setTree, setHot, visit, stand, roam, write, dim: () => { trip = null; for (const p of seen.values()) p.toGlow = 0; }, render: () => gl.render(scene, camera), /** Without power, the entry that wasn't finished comes loose, and everything in memory goes cold. */
     setPower: (on, lost) => { powerTo = on ? 1 : 0; fallFor = fall = 0; fallen = lost ? nearest() : -1; if (!on) setHot([], 1); }, setLog: (n) => { marks = n; }, point: (x, y) => { pointer.tx = x; pointer.ty = y; }, busy: () => trip && trip.t < TIMES[2] + 0.3, get power() { return power; } };
 }

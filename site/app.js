@@ -2,7 +2,7 @@
 import { startEngine } from "./engine.js";
 
 const $ = (id) => document.getElementById(id), make = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
-const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), calm = matchMedia("(prefers-reduced-motion: reduce)"), number = (n) => n.toLocaleString("en-US"), MEMORY = 64;
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), calm = matchMedia("(prefers-reduced-motion: reduce)"), touch = matchMedia("(pointer: coarse)"), number = (n) => n.toLocaleString("en-US"), MEMORY = 64;
 const [bytes, names] = await Promise.all([fetch("engine.wasm").then((r) => r.arrayBuffer()), fetch("characters.txt").then((r) => r.text())]);
 const db = await startEngine(bytes, names); let world = null, tree = db.layout(), hot = []; $("total").textContent = number(db.entries);
 const leaves = () => tree.children.flatMap((b) => b.children), count = (n, what) => `${number(n)} ${what}${n === 1 ? "" : "s"}`;
@@ -10,17 +10,21 @@ const leaves = () => tree.children.flatMap((b) => b.children), count = (n, what)
 /* ---------- Asking for a character ---------- */
 let asked = { char: "₹", pages: [] };
 const PARTS = ["the root", "a branch", "the leaf"];
-function ask(text, quiet) {
+function ask(text, quiet, typing) {
   const char = [...new Intl.Segmenter().segment(text)].at(-1)?.segment; if (!char) return; const code = char.codePointAt(0), first = String.fromCodePoint(code), r = db.find(code); hot = r.hot;
-  asked = { char: first, code, pages: r.pages.map(([id]) => id), name: r.result }; $("glyph").value = char; $("name").textContent = r.result ? sentence(r.result) : `There’s no record ${number(code)}`;
+  asked = { char: first, code, pages: r.pages.map(([id]) => id), name: r.result }; if (!typing) $("glyph").value = char; $("name").textContent = r.result ? sentence(r.result) : `There’s no record ${number(code)}`;
   const disk = r.pages.map(([, d], i) => (d ? PARTS[i] : null)).filter(Boolean), kept = r.pages.map(([, d], i) => (d ? null : PARTS[i])).filter(Boolean), join = (l) => (l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l.at(-1)}` : l[0]);
   $("cost").textContent = !kept.length ? "Three pages, all read from the disk." : !disk.length ? "Three pages, all still in memory." : `Three pages. ${join(kept)[0].toUpperCase()}${join(kept).slice(1)} ${kept.length > 1 ? "were" : "was"} in memory, and ${join(disk)} came from the disk.`;
   tellTheWay(); if (!world) return; world.setHot(hot, MEMORY); if (!quiet) world.visit(asked.pages, first);
 }
 const sentence = (name) => name[0] + name.slice(1).toLowerCase().replace(/\b(greek|latin|cyrillic|devanagari|arabic|hebrew|indian|armenian|georgian|thai|roman|euro|bengali|tamil)\b/g, (w) => w[0].toUpperCase() + w.slice(1));
-$("glyph").addEventListener("input", (e) => { if (!e.isComposing && $("glyph").value.trim()) ask($("glyph").value.trim()); }); $("glyph").addEventListener("focus", () => $("glyph").select()); $("glyph").addEventListener("blur", () => { $("glyph").value = asked.char; });
-$("ask").addEventListener("submit", (e) => { e.preventDefault(); ask($("glyph").value.trim() || asked.char); });
+// Android's keyboards are composing all the time, even for one letter, so there it's looked up without waiting for the end
+$("glyph").addEventListener("input", (e) => { if ((!e.isComposing || touch.matches) && $("glyph").value.trim()) ask($("glyph").value.trim(), false, e.isComposing); }); $("glyph").addEventListener("focus", () => $("glyph").select()); $("glyph").addEventListener("blur", () => { $("glyph").value = asked.char; });
+$("ask").addEventListener("submit", (e) => { e.preventDefault(); ask($("glyph").value.trim() || asked.char); putAway("glyph"); });
 document.querySelector(".picks").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) ask(b.textContent); });
+
+/** On a phone the keyboard covers the disk, so it closes when it has done its work */
+function putAway(id) { if (touch.matches) $(id).blur(); }
 
 /* ---------- The way down, in numbers ---------- */
 function tellTheWay() {
@@ -53,7 +57,7 @@ function crowd(times, now = performance.now()) {
 
 /* ---------- The plug ---------- */
 let pulls = 0, words = "", out = false; const wait = (ms) => new Promise((r) => setTimeout(r, ms)), say = (...parts) => $("story").replaceChildren(...parts);
-$("note").addEventListener("submit", (e) => { e.preventDefault(); const text = $("words").value.trim(); if (!text || out) return; const r = db.save(OWN, text); words = text; tree = db.layout(); world?.setTree(tree); world?.setLog(r.log); hot = r.hot; world?.setHot(hot, MEMORY); world?.visit(db.find(OWN).pages.map(([id]) => id), "✎"); say("Saved. Now pull the plug."); });
+$("note").addEventListener("submit", (e) => { e.preventDefault(); const text = $("words").value.trim(); if (!text || out) return; const r = db.save(OWN, text); words = text; tree = db.layout(); world?.setTree(tree); world?.setLog(r.log); hot = r.hot; world?.setHot(hot, MEMORY); world?.visit(db.find(OWN).pages.map(([id]) => id), "✎"); say("Saved. Now pull the plug."); putAway("words"); });
 $("pull").addEventListener("click", async () => {
   if (out) return; out = true; $("pull").disabled = true; $("pull").lastElementChild.textContent = "The power is out"; world?.dim(); document.body.classList.add("dark"); say();
   const start = 0xe200 + pulls * 160, r = db.pullThePlug(start, 40 + Math.floor(Math.random() * 260), Math.floor(Math.random() * 2 ** 31)); pulls++; const t = r.result; world?.setPower(false, !t?.unfinishedKept); const kept = words && db.find(OWN).result; world?.setLog(r.log); await wait(calm.matches ? 900 : 2900);
@@ -63,13 +67,16 @@ $("pull").addEventListener("click", async () => {
   $("pull").disabled = false; $("pull").lastElementChild.textContent = "Pull the plug"; out = false; world?.roam(0.05); setTimeout(() => world?.setLog(0), 2600);
 });
 
-$("copy").onclick = async () => { try { await navigator.clipboard.writeText($("cmds").textContent); $("copy").textContent = "Copied"; } catch { getSelection().selectAllChildren($("cmds")); $("copy").textContent = "Selected, press Ctrl+C"; } setTimeout(() => { $("copy").textContent = "Copy commands"; }, 2000); };
+$("copy").onclick = async () => { try { await navigator.clipboard.writeText($("cmds").textContent); $("copy").textContent = "Copied"; } catch { getSelection().selectAllChildren($("cmds")); $("copy").textContent = touch.matches ? "Selected, now copy it" : "Selected, press Ctrl+C"; } setTimeout(() => { $("copy").textContent = "Copy commands"; }, 2000); };
 
 /* ---------- Where the scroll is in the story ---------- */
 let stops = [], story = null;
 function measure() {
   const vh = innerHeight, top = (id) => $(id).getBoundingClientRect().top + scrollY, end = (id) => top(id) + $(id).offsetHeight - vh, C = ["way", "split", "memory", "plug"]; stops = [[0, 0], [Math.max(1, top("way") - vh * 0.75), 0]];
   C.forEach((id, i) => stops.push([top(id) - vh * 0.05, i + 1], [end(id) + vh * 0.1, i + 1])); stops.push([top("proof") - vh * 0.05, 5], [Math.max(top("proof"), top("get") - vh * 0.85), 5], [top("get") - vh * 0.05, 6]);
+  // On a phone the words need more of the screen, so the disk goes below them, or beside them
+  const upright = innerWidth / innerHeight < 0.9, flat = !upright && innerHeight <= 500, below = (box, words) => Math.max(...[...box.querySelectorAll(words)].map((e) => e.getBoundingClientRect().bottom)) - box.getBoundingClientRect().top + 14, stage = (id) => $(id).firstElementChild;
+  world?.makeRoom(upright || flat ? [below($("open"), ".text,#cost"), below(stage("way"), "#steps"), below(stage("split"), "#fills"), flat ? 0 : below(stage("memory"), ".ends"), below(stage("plug"), ".text,#pull,#story"), 0, 0] : null, flat ? [0, 0, 0, 0.24, 0, 0, 0.1] : null);
 }
 function where() { const y = scrollY; let i = 0; while (i < stops.length - 2 && y > stops[i + 1][0]) i++; const [a, s] = stops[i], [b, t] = stops[i + 1]; return s + (t - s) * clamp((y - a) / Math.max(1, b - a)); }
 const along = (id, from = 0.04, to = 0.96) => { const e = $(id), r = -e.getBoundingClientRect().top / Math.max(1, e.offsetHeight - innerHeight); return clamp((r - from) / (to - from)); };
@@ -87,7 +94,7 @@ function direct(now) {
   if ((name === "memory" || name === "proof" || name === "get") && now - last > 90) { last = now; crowd(calm.matches || name !== "memory" ? 1 : 3); }
 }
 
-fillPage(0); ask("₹", true); $("hits").textContent = "Look-ups are about to start."; measure(); addEventListener("resize", measure); new ResizeObserver(measure).observe(document.body); document.fonts?.ready.then(measure);
+fillPage(0); ask("₹", true); $("hits").textContent = "Look-ups are about to start."; measure(); addEventListener("resize", measure); const sizes = new ResizeObserver(measure); for (const e of [document.body, $("cost"), $("steps"), $("fills"), $("story")]) sizes.observe(e); document.fonts?.ready.then(measure);
 
 try {
   const canvas = $("disk"), test = document.createElement("canvas").getContext("webgl2"); if (!test) throw new Error("no WebGL"); test.getExtension("WEBGL_lose_context")?.loseContext();
