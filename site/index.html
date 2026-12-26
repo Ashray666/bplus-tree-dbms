@@ -33,6 +33,7 @@ h1{font-size:min(5.5vw,10vh,132px)}h2{font-size:min(4.6vw,9vh,108px)}
 p{text-wrap:pretty}.text{color:var(--soft);max-width:29em}
 .act{min-height:44px;display:inline-flex;align-items:center;font-weight:600;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.28em}.act:hover{text-decoration-thickness:3px}
 .bar{position:absolute;inset:0 0 auto;z-index:3;display:flex;justify-content:space-between;padding:14px var(--edge);font-weight:600}.bar a{min-height:44px;display:flex;align-items:center;text-decoration:none}.bar a:hover{text-decoration:underline;text-underline-offset:.28em}
+.bar div{display:flex;align-items:center;gap:.4em}.bar span{font-weight:420;color:var(--soft)}
 .long{position:relative}.stage{position:sticky;top:0;height:100vh;height:100svh;padding:clamp(24px,7vh,76px) var(--edge)}
 .stack{display:grid;gap:clamp(12px,2.2vh,24px);justify-items:start;align-content:start}
 .two,#open,#memory .stage,#plug .stage{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:0 5vw;align-content:start}
@@ -60,6 +61,7 @@ p{text-wrap:pretty}.text{color:var(--soft);max-width:29em}
 footer{padding:14px var(--edge) 24px;color:var(--soft)}
 
 @media(max-aspect-ratio:9/10){
+ .bar{padding-top:8px;line-height:22px}.bar div{display:block}.bar div a{min-height:0;margin-top:-8px;padding-top:8px}
  h1{font-size:min(10.6vw,92px)}h2{font-size:min(10vw,86px)}.stage{padding-top:26px}
  #open{padding-top:66px;gap:16px}#open .text{margin-top:10px;font-size:16px}#glyph,.blink{font-size:52px}#cost{min-height:0;font-size:15px}.picks button{width:44px;height:44px}
  .facts,#proof h2,#get h2,#cmds{width:100%}.two,#open{grid-template-columns:1fr}.two{gap:12px}#steps li,#split .text{font-size:16px;line-height:1.38}
@@ -72,7 +74,7 @@ footer{padding:14px var(--edge) 24px;color:var(--soft)}
 </head>
 <body>
 <canvas id="disk" aria-hidden="true"></canvas>
-<header class="bar"><a href="#open">B+ tree database</a><a href="https://github.com/Ashray666/bplus-tree-dbms">GitHub</a></header>
+<header class="bar"><div><a href="#open">B+ tree database</a><span>by Ashray Kiran</span></div><a href="https://github.com/Ashray666/bplus-tree-dbms">GitHub</a></header>
 <main>
 <section id="open">
   <div><h1>Any character is three page reads away</h1>

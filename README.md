@@ -4,7 +4,7 @@ A key-value database engine written from scratch in C++17. It keeps its records 
 
 [![tests](https://github.com/Ashray666/bplus-tree-dbms/actions/workflows/tests.yml/badge.svg)](https://github.com/Ashray666/bplus-tree-dbms/actions/workflows/tests.yml)
 
-**[Try it live](https://bplus-tree-dbms.vercel.app)**
+**[Try it live](https://bplus-tree-dbms.vercel.app)** · Built by [Ashray Kiran](https://github.com/Ashray666)
 
 [![A steel disk whose rings are the tree. It turns to find a character, a full page splits in two, and the power is cut in the middle of a save. What had been saved is still there](docs/assets/demo.webp)](https://bplus-tree-dbms.vercel.app)
 
